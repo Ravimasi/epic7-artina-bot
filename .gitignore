@@ -1,0 +1,11 @@
+# per-user files the bot creates
+config.json
+state.json
+status_capture.png
+# old recordings (no longer used)
+sequences/
+# build output
+dist/
+build/
+*.spec
+__pycache__/
