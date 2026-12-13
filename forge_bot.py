@@ -576,6 +576,7 @@ def _upgrade_target(f, silver):
     y0, y1 = L["melhoria_btn_y"]
     def check(label, x):
         if any(w in norm(label) for w in W("locked")): return None          # "Unlocks at Lv. 43"
+        if "/" in label: return None                                       # a counter, not a price
         cost = parse_money(fix_digits(label))
         return (x, cost, label) if cost and 1000 <= cost <= silver else None
     x0 = 0.02; strip = f.crop([x0, y0, 0.99, y1])
@@ -614,6 +615,8 @@ def melhoria(game):
     last_titles = _settle_titles(game)
     for _ in range(300):
         f = game.frame()
+        if not has_text(f, L["melhoria_title"], *W("upgrade")):
+            break                                    # panel closed (e.g. a level-up popup)
         silver = read_money(f.crop(L["silver_text"]))[0] or 0
         target = _upgrade_target(f, silver)
         if target:
@@ -684,7 +687,7 @@ def cmd_run(cfg):
     quest_votes = 0          # same for "mission complete"
     last_mission_sell = 0.0  # last time we sold for a "sell equipment" mission
     window_error = ""
-    last_home = 0.0; away_logged = False; last_b = None; last_fever_warn = 0.0; last_tavern = 0.0; started = time.time()
+    last_home = 0.0; away_logged = False; last_b = None; last_fever_warn = 0.0; last_tavern = 0.0; started = time.time(); gone_since = 0.0
     try:
         while True:
             try:
@@ -695,13 +698,18 @@ def cmd_run(cfg):
                     f = game.frame()
                 except RuntimeError as e:          # game closed / minimized: say it once, keep waiting
                     if str(e) != window_error:
-                        window_error = str(e); log(window_error)
+                        window_error = str(e); log(window_error); gone_since = time.time()
                     STATUS["window"] = window_error; sleep(5); continue
                 if window_error:
                     window_error = ""; log(tr("Janela do Epic Seven encontrada", "Epic Seven window found"))
+                    last_home += time.time() - gone_since     # the minutes it was minimized don't count
                 STATUS["window"] = tr("encontrada", "found") + f" ({f.w}×{f.h})"
                 st = read_state(f)
                 now = time.time()
+                if not st["home"] and has_text(f, L["fechar_area"], *W("close")):
+                    if has_text(f, [0.30, 0.15, 0.70, 0.27], "level", "nivel", "nível"):
+                        log(tr("Forja subiu de nível, fechando o aviso", "Forge levelled up, closing the popup"))
+                    game.click(L["fechar"]); sleep(1.5); continue
                 if not st["home"]:
                     # Only try to close popups if we were on the forge screen a moment ago.
                     # Otherwise the player is somewhere else in the game: never click there.
