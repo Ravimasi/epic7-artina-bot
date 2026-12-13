@@ -86,10 +86,12 @@ L = {
 # spaces, and is by substring, so OCR slips like "Seli Ali" for "Sell All" still match "sel".
 GAME_WORDS = {
     "pt": {"close": ["Fechar"], "sell": ["Vender"], "upgrade": ["Melhoria"], "sell_mission": ["vend"],
-           "locked": ["desbloq", "nv"], "confirm": ["Confirmar", "Entregar", "Concluir", "OK"]},
+           "locked": ["desbloq", "nv"], "confirm": ["Confirmar", "Entregar", "Concluir", "OK"],
+           "forge_btn": ["artina", "evoluindo", "artena", "idle"]},
     # "Deliver" is NOT a confirm word in English: every Request card says "Delivery Reward"
     "en": {"close": ["close"], "sell": ["sel"], "upgrade": ["Upgrade", "Upgrad"], "sell_mission": ["sell", "seli"],
-           "locked": ["unlock", "lv"], "confirm": ["Confirm", "OK", "Yes"]},
+           "locked": ["unlock", "lv"], "confirm": ["Confirm", "OK", "Yes"],
+           "forge_btn": ["artena", "idle", "forge", "artina"]},
 }
 LANG = "pt"
 
@@ -176,6 +178,7 @@ def save_state(state):
 def next_reset(cfg, now=None):
     now = now or time.time(); lt = time.localtime(now)
     reset = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, cfg["daily_reset_hour"], 0, 0, 0, 0, -1))
+    reset += 300                 # 5 min late on purpose: at 07:00:01 the game may not have reset yet
     return reset if reset > now else reset + 86400
 
 # --------------------------------------------------------------------------- OCR (built into Windows)
@@ -428,11 +431,77 @@ def go_home(game, tries=6):
         else:
             game.click(L["outside"])        # reward/notice popups usually close on any tap
         sleep(1.5)
-    ok = read_state(game.frame())["home"]
-    if not ok:
-        log(tr("Não consegui voltar para a tela da forja, pausando. Arrume a tela e aperte F11 (ou Continuar).", "Couldn't get back to the forge screen, pausing. Fix the screen, then press F11 (or Resume)."))
-        Control.set_paused(True); sleep(0.2)
-    return ok
+    return read_state(game.frame())["home"]
+
+def _forge_button(f):
+    """Where the tavern's 'Artena's Idle Forge' / 'Evoluindo Artina' button is, or None."""
+    x0, y0, x1, y1 = 0.40, 0.84, 0.85, 0.995
+    for ln in _recognize(f.crop([x0, y0, x1, y1])).lines:
+        if not any(w in norm(ln.text) for w in W("forge_btn")): continue
+        r = [w.bounding_rect for w in ln.words]
+        cx = x0 + (min(a.x for a in r) + max(a.x + a.width for a in r)) / 2 / 3 / f.w
+        return [cx, 0.893]                          # the icon above the label
+    return None
+
+# after the daily reset the game shows login rewards / notices on top of the tavern
+POPUP_WORDS = [   # in order of preference: opt out first, then collect, then close
+    ["naomostrar", "naoexibir", "dontshow", "donotshow", "hideforto", "naoverhoje"],
+    ["receber", "coletar", "resgatar", "claim", "receive", "collect", "obtain"],
+    ["toqueparafechar", "toqueatela", "taptoclose", "tapthescreen", "taptocontinue",
+     "fechar", "close", "confirmar", "confirm", "ok"],
+]
+NEVER_CLICK = ["compr", "buy", "purchase", "pagar", "pay", "$", "irpara", "goto",
+               "atalho", "shortcut", "invoc", "summon", "loja", "shop", "pacote", "package", "pack"]
+
+def _screen_lines(f):
+    """Every line of text on screen with its centre (fractions of the window)."""
+    out = []
+    for ln in _recognize(f.img, 2).lines:
+        r = [w.bounding_rect for w in ln.words]
+        if not r: continue
+        cx = (min(a.x for a in r) + max(a.x + a.width for a in r)) / 2 / 2 / f.w
+        cy = (min(a.y for a in r) + max(a.y + a.height for a in r)) / 2 / 2 / f.h
+        out.append((norm(ln.text), ln.text, cx, cy))
+    return out
+
+def _save_screen(f, tag):
+    """Keep a picture of what the bot saw (logs/screens), so unexpected screens can be fixed later."""
+    try:
+        d = os.path.join(LOG_DIR, "screens"); os.makedirs(d, exist_ok=True)
+        cv2.imwrite(os.path.join(d, time.strftime("%Y-%m-%d_%H%M%S_") + tag + ".png"), f.img)
+    except Exception:
+        pass
+
+def clear_popup(game):
+    """Close one reward/notice popup by its words. Returns True if something was clicked."""
+    f = game.frame()
+    lines = [l for l in _screen_lines(f) if not any(b in l[0] or b in l[1].lower() for b in NEVER_CLICK)]
+    for group in POPUP_WORDS:
+        for n, text, cx, cy in lines:
+            if any(w == n or (len(w) > 2 and w in n) for w in group):
+                if group is POPUP_WORDS[0]:
+                    cx = max(0.0, cx - 0.04 * max(1, len(text)) / 10)   # the tick box sits left of the text
+                _save_screen(f, "popup")
+                log(tr(f"Fechando aviso: \"{text}\"", f"Closing popup: \"{text}\""))
+                game.click([cx, cy]); sleep(2)
+                return True
+    return False
+
+def to_forge(game):
+    """From the tavern (where the daily reset throws you) back to the forge. The tavern hides its
+    menus after a while, so if the button isn't visible, one tap wakes them first."""
+    pos = None
+    for _ in range(10):                              # login rewards, notices... one at a time
+        pos = _forge_button(game.frame())
+        if pos or not clear_popup(game): break
+    if not pos:
+        game.click([0.5, 0.5]); sleep(1.5)          # wake the hidden tavern menus
+        pos = _forge_button(game.frame())
+    if not pos:
+        _save_screen(game.frame(), "lost"); return False
+    log(tr("Na taverna: abrindo o Evoluindo Artina", "In the tavern: opening Artena's Idle Forge"))
+    game.click(pos); sleep(6)
+    return read_state(game.frame())["home"]
 
 # --------------------------------------------------------------------------- actions
 def press_fever(game):
@@ -483,6 +552,7 @@ def pedido(game, cfg, state):
         done = f.green_share([x - 0.015, y0, x + 0.015, y1]) > 0.05
         if not done:
             pending.append(x)
+            log(tr(f"Entregando o pedido {L['pedido_cards_x'].index(x) + 1}", f"Delivering order {L['pedido_cards_x'].index(x) + 1}"))
             game.click([x, L["pedido_btn_y"]]); sleep(1.5)
             f = game.frame()                         # a confirm popup may show up
             for word in W("confirm"):
@@ -614,7 +684,7 @@ def cmd_run(cfg):
     quest_votes = 0          # same for "mission complete"
     last_mission_sell = 0.0  # last time we sold for a "sell equipment" mission
     window_error = ""
-    last_home = 0.0; away_logged = False; last_b = None; last_fever_warn = 0.0
+    last_home = 0.0; away_logged = False; last_b = None; last_fever_warn = 0.0; last_tavern = 0.0; started = time.time()
     try:
         while True:
             try:
@@ -637,6 +707,16 @@ def cmd_run(cfg):
                     # Otherwise the player is somewhere else in the game: never click there.
                     if now - last_home < 120:
                         go_home(game)
+                    # thrown out of the forge (daily reset -> tavern): find the way back, but only
+                    # shortly after being on the forge or around the reset, never while you play elsewhere
+                    lt = time.localtime(now)
+                    rh = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, cfg["daily_reset_hour"], 0, 0, 0, 0, -1))
+                    since_reset = (now - rh) % 86400           # seconds since the last daily reset
+                    if (now - last_home < 1800 or since_reset < 1800 or now - started < 1800) and now - last_tavern > 60:
+                        last_tavern = now
+                        if to_forge(game): continue
+                    if now - last_home < 120:
+                        pass
                     else:
                         if not away_logged:
                             away_logged = True

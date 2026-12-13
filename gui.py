@@ -8,7 +8,7 @@ from tkinter import ttk, messagebox
 
 import forge_bot as fb
 
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 REPO = "github.com/Ravimasi/epic7-artina-bot"
 
 # ---------------------------------------------------------------- texts (pt = Português BR, en = English)

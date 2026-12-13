@@ -23,8 +23,9 @@ O bot lê os textos da tela, então escolha na janela a **bandeira do idioma do 
 | **Missão de venda** | missão atual é "Venda X Equipamento(s)" e o armazenamento já tem itens suficientes | vende na hora, sem esperar os 75% |
 | **Missão** (canto superior direito) | progresso X/Y completo | clica na caixa da missão e fecha a recompensa |
 | **Desafiar** | os 4 pontinhos verdes | Desafiar → botão **Desafiar** de baixo (só se não estiver cinza) → espera o desafio e fecha o resultado |
-| **Pedido** | enquanto os 5 cards da Entrega Diária não tiverem o ✔ verde | clica nos cards pendentes; quando tudo estiver pronto, espera até **07:00** (horário do PC) |
-| **Melhoria** | a cada 2 min | compra toda melhoria com preço visível e ≤ sua prata; pula as "Desbloqueia no Nv." |
+| **Pedido** | enquanto os 5 cards da Entrega Diária não tiverem o ✔ verde | clica nos cards pendentes; quando tudo estiver pronto, espera até **07:05** (horário do PC) |
+| **Melhoria** | a cada 2 min | percorre a lista inteira (rolando) e compra toda melhoria com preço ≤ sua prata; pula as "Desbloqueia no Nv." |
+| **Virada do dia** *(em teste)* | o jogo te joga na taverna no reset diário | fecha os avisos/recompensas de login (nunca clica em comprar/loja/invocar), abre o Evoluindo Artina pela taverna e continua; salva prints de cada passo em `logs/screens` |
 
 - Lê a janela do jogo direto e manda os cliques direto pra ela: **seu mouse não é usado** e você pode usar o PC normalmente, até com outras janelas por cima do jogo.
 - **Nunca aperta Esc nem a seta de voltar** (que saem do minigame). Fecha pop-ups com "Fechar." ou com um clique fora do painel.
@@ -65,8 +66,9 @@ The bot reads the text on screen, so pick the **flag of your game's language** i
 | **Sell mission** | current mission is "Sell X Equipment" and storage already holds enough items | sells right away, without waiting for 75% |
 | **Mission** (top right) | progress X/Y complete | clicks the mission box and closes the reward |
 | **Challenge** | all 4 dots green | Challenge → bottom **Challenge** button (only if not grey) → waits for the challenge and closes the result |
-| **Request** | while the 5 Daily Delivery cards don't all have the green ✔ | clicks the pending cards; when all are done, waits until **07:00** (PC time, changeable) |
-| **Upgrade** | every 2 min | buys every upgrade whose price is shown and ≤ your silver; skips "Unlocks at Lv." |
+| **Request** | while the 5 Daily Delivery cards don't all have the green ✔ | clicks the pending cards; when all are done, waits until **07:05** (PC time, changeable) |
+| **Upgrade** | every 2 min | scrolls through the whole list and buys every upgrade priced ≤ your silver; skips "Unlocks at Lv." |
+| **Daily reset** *(still in testing)* | the game throws you into the tavern at the daily reset | closes login rewards/notices (never clicks buy/shop/summon), opens Artena's Idle Forge from the tavern and carries on; saves screenshots of each step in `logs/screens` |
 
 - It reads the game window directly and sends clicks straight to it: **your mouse is not used** and you can keep using your PC, even with windows on top of the game.
 - It **never presses Esc or the back arrow** (they leave the minigame). Popups are closed with "Tap to close." or a click outside the panel.
