@@ -21,11 +21,20 @@ Automação do minigame **"Evoluindo Artina"** (forja da Artina) do Epic Seven, 
 - Lê a janela do jogo direto e manda os cliques direto pra ela: **seu mouse não é usado** e você pode usar o PC normalmente, até com outras janelas por cima do jogo.
 - **Nunca aperta Esc nem a seta de voltar** (que saem do minigame). Fecha pop-ups com "Fechar." ou com um clique fora do painel.
 - Se não conseguir voltar pra tela da forja, ele se pausa sozinho.
+- Se você estiver fora do minigame, ele **não clica em nada** e só espera você abrir o Evoluindo Artina.
 
 ## Como usar (.exe)
 1. Abra o Epic Seven e entre no minigame Evoluindo Artina.
-2. Dê dois cliques em **ArtinaForgeBot.exe** (baixe na aba *Releases*).
-3. **F11** pausa/continua, **F12** para.
+2. Dê dois cliques em **ArtinaForgeBot.exe** (baixe na aba *Releases*). A janela demora uns 20–30 segundos pra abrir na primeira vez.
+3. Clique em **Iniciar**. **F11** pausa/continua e **F12** para, mesmo com o jogo em foco.
+
+Na janela dá pra:
+- ligar/desligar cada automação (Fever, Vender, Missões, Desafiar, Pedido, Melhoria), até com o bot rodando;
+- mudar a % do armazenamento pra vender e a hora do reset do Pedido;
+- ver o que o bot está lendo no jogo (armazenamento, Fever, missão, requisitos do Desafiar, prata, Pedido);
+- acompanhar o registro do que ele fez e o resumo do dia. O registro também fica salvo na pasta `logs`.
+
+Dica: um atalho para `ArtinaForgeBot.exe --iniciar` abre a janela e já inicia o bot.
 
 Cuidados:
 - **Não minimize** o jogo (pode deixar atrás de outras janelas).
@@ -36,16 +45,17 @@ Cuidados:
 ## Como usar (Python)
 ```
 pip install -r requirements.txt
-python forge_bot.py run       # inicia o bot
+python gui.py                 # abre a janela
+python forge_bot.py run       # inicia o bot sem janela (só console)
 python forge_bot.py status    # mostra o que o bot está lendo na tela
 ```
 
-Configurações em `config.json` (criado na primeira execução): % para vender, hora do reset do Pedido, intervalos.
+Configurações em `config.json` (criado na primeira execução, a janela também salva nele): automações ligadas, % para vender, hora do reset do Pedido, intervalos.
 
 ## Gerar o .exe
 ```
 pip install pyinstaller
-python -m PyInstaller --onefile --console --name ArtinaForgeBot --collect-all winsdk --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 forge_bot.py
+python -m PyInstaller --onefile --windowed --name ArtinaForgeBot --collect-all winsdk --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 gui.py
 ```
 
 Feito por mim e pelo Claude.

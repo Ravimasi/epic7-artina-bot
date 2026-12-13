@@ -2,6 +2,7 @@
 config.json
 state.json
 status_capture.png
+logs/
 # old recordings (no longer used)
 sequences/
 # build output
