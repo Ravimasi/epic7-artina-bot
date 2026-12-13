@@ -32,11 +32,16 @@ user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
 DEFAULT_CFG = {
     "window_title": "Epic Seven",
     "sell_at_percent": 75,        # sell when the stash is this full
+    "sell_every_min": 1,          # also sell every N minutes; 0 = off. Each item sold fills ~3% of the
+                                  # Fever bar and anything past 100% is wasted, so small frequent sales
+                                  # give more Fevers than one big sale at 75%
     "daily_reset_hour": 7,        # Pedido (Entrega Diária) resets at 07:00, PC local time
     "pedido_every_s": 300,        # how often to look at Pedido while today's isn't finished
     "melhoria_every_s": 120,      # how often to look for affordable upgrades
     "challenge_timeout_s": 600,   # longest a Desafiar challenge is expected to take
     "loop_delay_s": 1.0,
+    "language": "pt",             # "pt" = game in Português (Brasil), "en" = game in English
+    "dark_mode": False,
     "features": {"fever": True, "sell": True, "mission": True, "desafiar": True, "pedido": True, "melhoria": True},
 }
 
@@ -75,6 +80,28 @@ L = {
     "desafio_area": [0.40, 0.850, 0.60, 0.905],
 }
 
+# Words the bot looks for on screen, per game language. Matching ignores case, accents and
+# spaces, and is by substring, so OCR slips like "Seli Ali" for "Sell All" still match "sel".
+GAME_WORDS = {
+    "pt": {"close": ["Fechar"], "sell": ["Vender"], "upgrade": ["Melhoria"], "sell_mission": ["vend"],
+           "locked": ["desbloq", "nv"], "confirm": ["Confirmar", "Entregar", "Concluir", "OK"]},
+    # "Deliver" is NOT a confirm word in English: every Request card says "Delivery Reward"
+    "en": {"close": ["close"], "sell": ["sel"], "upgrade": ["Upgrade", "Upgrad"], "sell_mission": ["sell", "seli"],
+           "locked": ["unlock", "lv"], "confirm": ["Confirm", "OK", "Yes"]},
+}
+LANG = "pt"
+
+def set_language(lang):
+    global LANG, _engine
+    if lang in GAME_WORDS and lang != LANG:
+        LANG = lang; _engine = None                 # pick the OCR engine for the new language
+
+def W(key): return GAME_WORDS[LANG][key]
+
+def tr(pt, en):
+    """Message in the bot's language."""
+    return en if LANG == "en" else pt
+
 LOG_SINKS = []          # the window registers a function(hh:mm:ss, message) here
 
 def log(msg, ui=True):
@@ -107,6 +134,7 @@ def load_cfg():
             elif k in DEFAULT_CFG:
                 cfg[k] = v
     save_cfg(cfg)
+    set_language(cfg["language"])
     return cfg
 
 def save_cfg(cfg):
@@ -158,7 +186,8 @@ _engine = None
 def _ocr_engine():
     global _engine
     if _engine is None:
-        for tag in ("pt-BR", "en-US"):
+        order = ("en-US", "en-GB", "pt-BR") if LANG == "en" else ("pt-BR", "en-US", "en-GB")
+        for tag in order:
             try: _engine = OcrEngine.try_create_from_language(Language(tag))
             except Exception: _engine = None
             if _engine: break
@@ -253,8 +282,8 @@ class Game:
 
     def window(self):
         hwnd = user32.FindWindowW(None, self.cfg["window_title"])
-        if not hwnd: raise RuntimeError("Janela do Epic Seven não encontrada. O jogo está aberto?")
-        if user32.IsIconic(hwnd): raise RuntimeError("O Epic Seven está minimizado. Restaure a janela (ela pode ficar atrás de outras).")
+        if not hwnd: raise RuntimeError(tr("Janela do Epic Seven não encontrada. O jogo está aberto?", "Epic Seven window not found. Is the game open?"))
+        if user32.IsIconic(hwnd): raise RuntimeError(tr("O Epic Seven está minimizado. Restaure a janela (ela pode ficar atrás de outras).", "Epic Seven is minimized. Restore the window (it can stay behind others)."))
         r = wt.RECT(); user32.GetClientRect(hwnd, ctypes.byref(r))
         return hwnd, r.right, r.bottom
 
@@ -318,11 +347,11 @@ class Control:
     def set_paused(cls, value):
         if cls.paused == value: return
         cls.paused = value
-        log("Pausado (F11 ou Continuar para voltar)" if value else "Continuando")
+        log(tr("Pausado (F11 ou Continuar para voltar)", "Paused (F11 or Resume to continue)") if value else tr("Continuando", "Resumed"))
     @classmethod
     def request_stop(cls):
         if cls.running and not cls.stop:
-            cls.stop = True; log("Parando...")
+            cls.stop = True; log(tr("Parando...", "Stopping..."))
 
 class Stopped(Exception): pass
 
@@ -342,57 +371,60 @@ def go_home(game, tries=6):
     for _ in range(tries):
         f = game.frame()
         if read_state(f)["home"]: return True
-        if has_text(f, L["fechar_area"], "Fechar"):
+        if has_text(f, L["fechar_area"], *W("close")):
             game.click(L["fechar"])
-        elif has_text(f, L["melhoria_title"], "Melhoria"):
+        elif has_text(f, L["melhoria_title"], *W("upgrade")):
             game.click(L["outside"])
         else:
             game.click(L["outside"])        # reward/notice popups usually close on any tap
         sleep(1.5)
     ok = read_state(game.frame())["home"]
     if not ok:
-        log("Não consegui voltar para a tela da forja, pausando. Arrume a tela e aperte F11 (ou Continuar).")
+        log(tr("Não consegui voltar para a tela da forja, pausando. Arrume a tela e aperte F11 (ou Continuar).", "Couldn't get back to the forge screen, pausing. Fix the screen, then press F11 (or Resume)."))
         Control.set_paused(True); sleep(0.2)
     return ok
 
 # --------------------------------------------------------------------------- actions
 def press_fever(game):
     for attempt in range(2):
-        log("Fever cheio, apertando FEVER" + (" (de novo)" if attempt else ""))
+        log(tr("Fever cheio, apertando FEVER", "Fever full, pressing FEVER") + (tr(" (de novo)", " (again)") if attempt else ""))
         game.click(L["fever_btn"])
         for _ in range(6):                           # the fire effects take a moment to appear
             sleep(0.5)
             if read_state(game.frame())["fever_running"]:
-                log("Fever ativado"); bump("fevers"); return True
-    log("Fever não ativou, tento de novo depois")
+                log(tr("Fever ativado", "Fever started")); bump("fevers"); return True
+    log(tr("Fever não ativou, tento de novo depois", "Fever didn't start, will try again later"))
     return False
 
+LAST_SELL = [0.0]
+
 def sell(game, st):
-    log(f"Armazenamento {st['stash'][0]}/{st['stash'][1]}, vendendo")
+    LAST_SELL[0] = time.time()
+    log(tr("Armazenamento", "Storage") + f" {st['stash'][0]}/{st['stash'][1]}, " + tr("vendendo", "selling"))
     game.click(L["stash_btn"])
     for _ in range(10):                             # wait for the 'Armazenamento' window
         sleep(0.5)
-        if has_text(game.frame(), L["vender_area"], "Vender"): break
+        if has_text(game.frame(), L["vender_area"], *W("sell")): break
     else:
-        log("A janela do armazenamento não abriu"); go_home(game); return
+        log(tr("A janela do armazenamento não abriu", "The storage window didn't open")); go_home(game); return
     game.click(L["vender_btn"]); sleep(2)
     go_home(game)
     after = read_state(game.frame())["stash"]
     bump("vendas")
-    log(f"Vendido, armazenamento agora {after[0]}/{after[1]}" if after else "Vendido")
+    log(tr("Vendido, armazenamento agora", "Sold, storage now") + f" {after[0]}/{after[1]}" if after else tr("Vendido", "Sold"))
 
 def claim_mission(game, st):
-    log(f"Missão concluída ({st['quest'][0]}/{st['quest'][1]}), coletando")
+    log(tr("Missão concluída", "Mission complete") + f" ({st['quest'][0]}/{st['quest'][1]}), " + tr("coletando", "claiming"))
     game.click(L["quest_btn"]); sleep(2); bump("missoes")
     go_home(game)
 
 def pedido(game, cfg, state):
     """Entrega Diária: click every card that isn't done yet. Done = green tick on its reward."""
-    log("Verificando o Pedido diário")
+    log(tr("Verificando o Pedido diário", "Checking the Daily Delivery"))
     game.click(L["pedido_btn"]); sleep(2)
     f = game.frame()
-    if not has_text(f, L["fechar_area"], "Fechar"):
-        log("O Pedido não abriu"); go_home(game); return
+    if not has_text(f, L["fechar_area"], *W("close")):
+        log(tr("O Pedido não abriu", "Request didn't open")); go_home(game); return
     game.click(L["diaria_tab"]); sleep(1)
     y0, y1 = L["pedido_check_y"]
     pending = []
@@ -403,7 +435,7 @@ def pedido(game, cfg, state):
             pending.append(x)
             game.click([x, L["pedido_btn_y"]]); sleep(1.5)
             f = game.frame()                         # a confirm popup may show up
-            for word in ("Confirmar", "Entregar", "Concluir", "OK"):
+            for word in W("confirm"):
                 if has_text(f, [0.35, 0.55, 0.65, 0.80], word):
                     game.click([0.5, 0.675]); sleep(1.5); break
     # re-check: everything ticked -> finished until the daily reset
@@ -412,52 +444,57 @@ def pedido(game, cfg, state):
     go_home(game)
     if not left:
         nr = next_reset(cfg); state["pedido_done_until"] = nr; save_state(state)
-        log("Todas as entregas do dia feitas, próxima verificação " + time.strftime("%d/%m %H:%M", time.localtime(nr)))
+        log(tr("Todas as entregas do dia feitas, próxima verificação ", "All daily deliveries done, next check ") + time.strftime("%d/%m %H:%M", time.localtime(nr)))
         return nr
-    log(f"{len(left)} entrega(s) ainda pendente(s) (faltam itens), verifico de novo depois")
+    log(f"{len(left)} " + tr("entrega(s) ainda pendente(s) (faltam itens), verifico de novo depois", "delivery(ies) still pending (missing items), will check again later"))
     return time.time() + cfg["pedido_every_s"]
 
 def melhoria(game):
     """Buy every upgrade whose price is shown and affordable."""
     game.click(L["melhoria_btn"]); sleep(2)
-    if not has_text(game.frame(), L["melhoria_title"], "Melhoria"):
-        log("A Melhoria não abriu"); go_home(game); return
-    bought = 0
-    for _ in range(60):                               # repeat passes until nothing is bought
+    if not has_text(game.frame(), L["melhoria_title"], *W("upgrade")):
+        log(tr("A Melhoria não abriu", "Upgrade didn't open")); go_home(game); return
+    bought = 0; empty = 0
+    for _ in range(80):                               # repeat passes until nothing is bought
         f = game.frame()
         silver = parse_money(ocr(f.crop(L["silver_text"]))) or 0
         y0, y1 = L["melhoria_btn_y"]
         target = None
         for x in L["melhoria_cards_x"]:
             label = ocr(f.crop([x - 0.075, y0, x + 0.075, y1]))
-            if "desbloq" in norm(label) or "nv" in norm(label): continue     # locked until a level
+            if any(w in norm(label) for w in W("locked")): continue     # locked until a level
             cost = parse_money(label)
             if cost and cost >= 1000 and cost <= silver:
                 target = (x, cost, label); break
-        if not target: break
+        if not target:
+            # after a purchase the cards slide around; look again before giving up
+            empty += 1
+            if empty >= 3: break
+            sleep(1.5); continue
+        empty = 0
         x, cost, label = target
         game.click([x, (y0 + y1) / 2]); bought += 1; bump("melhorias")
-        log(f"Melhoria comprada por {label} (prata {silver:,})".replace(",", "."))
+        log(tr(f"Melhoria comprada por {label} (prata {silver:,})".replace(",", "."), f"Upgrade bought for {label} (silver {silver:,})"))
         sleep(1.2)
-    if bought == 0: log("Melhoria: nada disponível")
+    if bought == 0: log(tr("Melhoria: nada disponível", "Upgrade: nothing available"))
     game.click(L["outside"]); sleep(1.5)
     go_home(game)
 
 def desafiar(game, cfg):
-    log("Os 4 requisitos estão completos, Desafiar")
+    log(tr("Os 4 requisitos estão completos, Desafiar", "All 4 conditions met, Challenge"))
     game.click(L["desafiar_btn"]); sleep(2)
     f = game.frame()
     if f.saturation(L["desafio_area"]) < 0.25:       # button still grey = not ready
-        log("O botão do desafio ainda está cinza, fechando"); go_home(game); return
+        log(tr("O botão do desafio ainda está cinza, fechando", "The Challenge button is still grey, closing")); go_home(game); return
     game.click(L["desafio_btn"])
-    log("Desafio iniciado, aguardando terminar")
+    log(tr("Desafio iniciado, aguardando terminar", "Challenge started, waiting for it to finish"))
     end = time.time() + cfg["challenge_timeout_s"]
     sleep(20)
     while time.time() < end:
         f = game.frame()
         if read_state(f)["home"]:
-            log("Desafio terminado"); return
-        if has_text(f, L["fechar_area"], "Fechar"):  # result window
+            log(tr("Desafio terminado", "Challenge finished")); return
+        if has_text(f, L["fechar_area"], *W("close")):  # result window
             game.click(L["fechar"])
         sleep(5)
     go_home(game)
@@ -470,7 +507,7 @@ def cmd_status(cfg):
     print("  (game capture saved as status_capture.png)")
 
 def _fever_word(st):
-    return "ativo" if st["fever_running"] else ("cheio" if st["fever_full"] else "enchendo")
+    return "running" if st["fever_running"] else ("full" if st["fever_full"] else "filling")
 
 def cmd_run(cfg):
     """The bot loop. Reads cfg live, so the window can change features / sell % while it runs."""
@@ -479,16 +516,16 @@ def cmd_run(cfg):
     STATUS.update(state="running", started=time.time())
     next_pedido = state.get("pedido_done_until", 0.0)
     STATUS["next_pedido"] = next_pedido
-    log("Bot iniciado (F11 pausa, F12 para)")
+    log(tr("Bot iniciado (F11 pausa, F12 para)", "Bot started (F11 pause, F12 stop)"))
     if next_pedido > time.time():
-        log("Pedido diário já feito, próxima verificação " + time.strftime("%d/%m %H:%M", time.localtime(next_pedido)))
+        log(tr("Pedido diário já feito, próxima verificação ", "Daily Delivery already done, next check ") + time.strftime("%d/%m %H:%M", time.localtime(next_pedido)))
     next_melhoria = 0.0; last_quest = last_fever = last_status = last_title = 0.0
     capacity = None          # stash capacity (e.g. 290), learned from consistent readings
     sell_votes = 0           # consecutive readings saying "sell" (protects against misreads)
     quest_votes = 0          # same for "mission complete"
     last_mission_sell = 0.0  # last time we sold for a "sell equipment" mission
     window_error = ""
-    last_home = 0.0; away_logged = False
+    last_home = 0.0; away_logged = False; last_b = None
     try:
         while True:
             try:
@@ -502,8 +539,8 @@ def cmd_run(cfg):
                         window_error = str(e); log(window_error)
                     STATUS["window"] = window_error; sleep(5); continue
                 if window_error:
-                    window_error = ""; log("Janela do Epic Seven encontrada")
-                STATUS["window"] = f"encontrada ({f.w}×{f.h})"
+                    window_error = ""; log(tr("Janela do Epic Seven encontrada", "Epic Seven window found"))
+                STATUS["window"] = tr("encontrada", "found") + f" ({f.w}×{f.h})"
                 st = read_state(f)
                 now = time.time()
                 if not st["home"]:
@@ -514,16 +551,19 @@ def cmd_run(cfg):
                     else:
                         if not away_logged:
                             away_logged = True
-                            log("Fora da forja: abra o Evoluindo Artina (o bot espera sem clicar)")
-                        STATUS["window"] = f"encontrada ({f.w}×{f.h}), fora da forja"
+                            log(tr("Fora da forja: abra o Evoluindo Artina (o bot espera sem clicar)", "Not on the forge: open Artena's Idle Forge (the bot waits without clicking)"))
+                        STATUS["window"] = f"{f.w}×{f.h}, " + tr("fora da forja", "not on the forge")
                         sleep(2)
                     continue
                 if away_logged:
-                    away_logged = False; log("Tela da forja encontrada")
+                    away_logged = False; log(tr("Tela da forja encontrada", "Forge screen found"))
                 last_home = now
                 a, b = st["stash"]
-                if 100 <= b <= 5000 and a <= b and (capacity is None or b >= capacity):
-                    capacity = b
+                # capacity (e.g. 560) is trusted only when two readings in a row agree, so one
+                # misread ("566", "1560") can't stick; it may also go down again after a misread
+                valid = 100 <= b <= 5000 and a <= b
+                if valid and b == last_b: capacity = b
+                last_b = b if valid else None
                 q = st["quest"]
                 if now - last_title > 10:
                     last_title = now; STATUS["quest_title"] = ocr(f.crop(L["quest_title"]))
@@ -538,9 +578,9 @@ def cmd_run(cfg):
                 if F["fever"] and st["fever_full"] and now - last_fever > 15:
                     last_fever = now; press_fever(game); continue
 
-                # stash: only trust readings that make sense (capacity >= 100, count <= capacity,
-                # capacity equal to the one seen before or bigger after an upgrade)
-                if F["sell"] and capacity == b and a <= b:
+                # sell at the set %, only on readings that match the confirmed capacity,
+                # and only after two such readings in a row (misread guard)
+                if F["sell"] and valid and capacity == b:
                     if a * 100 >= cfg["sell_at_percent"] * b:
                         sell_votes += 1
                         if sell_votes >= 2:
@@ -548,16 +588,25 @@ def cmd_run(cfg):
                     else:
                         sell_votes = 0
 
+                # timed sale: selling fills the Fever bar (~3% per item, overflow past 100% is lost),
+                # so sell small batches often. Not while Fever is running or already full.
+                every = cfg.get("sell_every_min", 0) or 0
+                if (F["sell"] and every > 0 and valid and capacity == b and a >= 5
+                        and not st["fever_running"] and not st["fever_full"]
+                        and now - LAST_SELL[0] >= every * 60):
+                    log(tr("Venda programada (enche o Fever)", "Timed sale (fills Fever)"))
+                    sell(game, st); continue
+
                 if F["mission"]:
                     # "sell equipment" mission (e.g. 'Venda 10 Equipamento(s)'): sell now if the stash
                     # holds enough to finish it, instead of waiting for the stash to fill up
                     if q and q[0] < q[1] and now - last_mission_sell > 60:
                         title = norm(ocr(f.crop(L["quest_title"])))
-                        if "venda" in title or "vend" in title:
+                        if any(norm(w) in title for w in W("sell_mission")):
                             need = q[1] - q[0]
                             if capacity and a <= capacity and a >= max(need, 1):
                                 last_mission_sell = now
-                                log(f"Missão pede venda de equipamentos ({q[0]}/{q[1]}), vendendo agora")
+                                log(tr("Missão pede venda de equipamentos", "Mission asks to sell equipment") + f" ({q[0]}/{q[1]}), " + tr("vendendo agora", "selling now"))
                                 sell(game, st); continue
 
                     # complete = progress reached the target; needs 2 readings in a row (misread guard)
@@ -574,13 +623,13 @@ def cmd_run(cfg):
 
                 if F["melhoria"] and now >= next_melhoria:
                     next_melhoria = now + cfg["melhoria_every_s"]
-                    log("Verificando a Melhoria"); melhoria(game); continue
+                    log(tr("Verificando a Melhoria", "Checking Upgrade")); melhoria(game); continue
             except (Stopped, KeyboardInterrupt):
                 raise
             except Exception as e:             # never crash on a bad read: log it and carry on
-                log(f"Erro: {e!r}, continuando"); sleep(3)
+                log(tr("Erro", "Error") + f": {e!r}, " + tr("continuando", "continuing")); sleep(3)
     except Stopped:
-        log("Parado.")
+        log(tr("Parado.", "Stopped."))
     finally:
         Control.running = False; Control.paused = False
         STATUS["state"] = "stopped"; STATUS["window"] = ""
