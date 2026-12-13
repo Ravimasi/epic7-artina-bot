@@ -8,7 +8,7 @@ from tkinter import ttk, messagebox
 
 import forge_bot as fb
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 REPO = "github.com/Ravimasi/epic7-artina-bot"
 
 # ---------------------------------------------------------------- texts (pt = Português BR, en = English)
@@ -160,6 +160,10 @@ class App:
         self.thread = None
         fb.LOG_SINKS.append(lambda t, m: self.logq.put((t, m)))
         root.geometry("1000x630")
+        # window/taskbar icon: bundled inside the exe, or the assets folder when run from source
+        ico = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "assets", "icon.ico")
+        try: root.iconbitmap(default=ico)
+        except Exception: pass
         root.minsize(820, 540)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.style = ttk.Style()

@@ -106,7 +106,7 @@ Settings live in `config.json` (created on first run; the window saves to it too
 ## Build the .exe / Gerar o .exe
 ```
 pip install pyinstaller
-python -m PyInstaller --onefile --windowed --name ArtinaForgeBot --collect-all winsdk --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 gui.py
+python -m PyInstaller --onefile --windowed --name ArtinaForgeBot --icon assets/icon.ico --add-data "assets/icon.ico;assets" --collect-all winsdk --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 gui.py
 ```
 
 Feito por mim e pelo Claude. / Made by me and Claude.
