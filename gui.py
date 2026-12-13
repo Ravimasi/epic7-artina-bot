@@ -8,7 +8,7 @@ from tkinter import ttk, messagebox
 
 import forge_bot as fb
 
-VERSION = "1.2"
+VERSION = "1.2.1"
 REPO = "github.com/Ravimasi/epic7-artina-bot"
 
 # ---------------------------------------------------------------- texts (pt = Português BR, en = English)
@@ -205,7 +205,9 @@ class App:
             st.configure("TButton", background=C["btn"], padding=(10, 3))
             st.map("TButton", background=[("disabled", C["bg"]), ("active", "#3d3d3d")],
                    foreground=[("disabled", "#6a6a6a")])
-            self._box = box_images(C)
+            # make the tick-box pictures once and keep them: the style keeps using the first ones,
+            # and pictures Python lets go of turn blank (invisible checkboxes after a rebuild)
+            if not getattr(self, "_box", None): self._box = box_images(C)
             if "Dark.Checkbutton.indicator" not in st.element_names():
                 st.element_create("Dark.Checkbutton.indicator", "image", self._box[0],
                                   ("selected", self._box[1]), border=0, sticky="w")

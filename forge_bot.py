@@ -76,6 +76,8 @@ L = {
     "melhoria_cards_x": [0.116, 0.2916, 0.4679, 0.6436, 0.8192],
     "melhoria_btn_y": [0.840, 0.905],
     "melhoria_title": [0.40, 0.375, 0.60, 0.425],
+    "melhoria_titles": [0.03, 0.51, 0.99, 0.555],   # row of upgrade names (to notice the end of the list)
+    "melhoria_scroll_at": [0.50, 0.60],              # where the mouse wheel scrolls the upgrade list
     "desafio_btn": [0.500, 0.878],
     "desafio_area": [0.40, 0.850, 0.60, 0.905],
 }
@@ -242,11 +244,48 @@ def parse_money(text):
         if suf:
             parts = re.split(r"[.,]", num)              # '86.07' -> 86.07 ; '1,5' -> 1.5
             val = float(parts[0] + ("." + parts[1] if len(parts) > 1 else ""))
-            return int(val * {"K": 1e3, "M": 1e6, "B": 1e9}[suf])
+            return int(round(val * {"K": 1e3, "M": 1e6, "B": 1e9}[suf]))
         digits = re.sub(r"\D", "", num)
         return int(digits) if digits else None
     except (ValueError, IndexError):
         return None
+
+_FIX = str.maketrans({"Z": "2", "O": "0", "S": "5", "I": "1", "L": "1", "|": "1", "D": "0", "Q": "0"})
+
+def fix_digits(text):
+    """OCR slips inside numbers: '44Z19M' -> '442.19M'. The game shows amounts with a K/M/B suffix
+    as 'digits.2 digits', so a lost decimal point is put back."""
+    t = text.upper().replace(" ", "")
+    t = re.sub(r"(?<=[0-9])[^0-9A-Z.,]+(?=[0-9])", ".", t)     # '388·14M' -> '388.14M'
+    t = re.sub(r"[.,]{2,}", ".", t)                            # '55..78M' -> '55.78M'
+    m = re.search(r"([0-9ZOSILDQ|][0-9ZOSILDQ|.,]*)([KMB]?)", t)
+    if not m: return t
+    num, suf = m.group(1).translate(_FIX), m.group(2)
+    if suf and not re.search(r"[.,]", num) and len(num) >= 3:
+        num = num[:-2] + "." + num[-2:]
+    return num + suf
+
+def read_money(bgr):
+    """Read a silver amount robustly. Reads the number at 4x, 3x and 2x size and in black/white;
+    the value most readings agree on wins, the 4x reading breaks ties (it was right in every test,
+    e.g. '366.74M' where 3x read '*66.74M' and '442,19M' where 3x read '44Z19M')."""
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    texts = [_recognize(bgr, 4).text, _recognize(bgr, 3).text, _recognize(bgr, 2).text]
+    for t in (160, 130):
+        _, m = cv2.threshold(gray, t, 255, cv2.THRESH_BINARY)
+        texts.append(ocr(cv2.cvtColor(m, cv2.COLOR_GRAY2BGR)))
+    raw = texts[1].strip()
+    # a symbol or letter right before the number ('*66.74M', 'h87.69M') is a misread first digit:
+    # leave those readings out unless every reading has it
+    clean = [t for t in texts if t.strip() and re.match(r"\s*\d", t)]
+    fixed = [fix_digits(t) for t in (clean or texts)]
+    # readings that kept their K/M/B suffix come first: a lost suffix is the usual misread
+    vals = [parse_money(t) for t in fixed if re.search(r"\d[KMB]$", t)]
+    vals = [v for v in vals if v and v < 10 ** 12] or \
+           [v for v in (parse_money(t) for t in fixed) if v and v < 10 ** 12]
+    if not vals: return None, raw
+    first = parse_money(fixed[0])
+    return max(set(vals), key=lambda v: (vals.count(v), v == first)), raw
 
 # --------------------------------------------------------------------------- game window
 class Frame:
@@ -299,6 +338,17 @@ class Game:
         gdi32.DeleteObject(bmp); gdi32.DeleteDC(mdc); user32.ReleaseDC(hwnd, hdc)
         return Frame(np.frombuffer(buf, np.uint8).reshape(h, w, 4)[:, :, :3].copy())
 
+    def wheel(self, p, notches):
+        """Mouse wheel over a point (negative = scroll right/down). Sent to the game window only."""
+        hwnd, w, h = self.window()
+        x, y = int(p[0] * w), int(p[1] * h)
+        pt = wt.POINT(x, y); user32.ClientToScreen(hwnd, ctypes.byref(pt))     # wheel wants screen coords
+        user32.PostMessageW(hwnd, 0x0200, 0, (y << 16) | x)
+        step = -120 if notches < 0 else 120
+        for _ in range(abs(notches)):
+            user32.PostMessageW(hwnd, 0x020A, (step & 0xFFFF) << 16, ((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF))
+            time.sleep(0.05)
+
     def click(self, p):
         hwnd, w, h = self.window()
         x, y = int(p[0] * w), int(p[1] * h); lp = (y << 16) | x
@@ -309,10 +359,10 @@ class Game:
 
 # --------------------------------------------------------------------------- reading the forge screen
 def read_state(f):
-    st = {"silver_raw": ocr(f.crop(L["silver_text"]))}
+    st = {}
+    st["silver"], st["silver_raw"] = read_money(f.crop(L["silver_text"]))
     st["stash"], st["stash_raw"] = read_ratio(f.crop(L["stash_text"]))
     st["quest"], st["quest_raw"] = read_ratio(f.crop(L["quest_text"]))
-    st["silver"] = parse_money(st["silver_raw"])
     st["dots"] = [f.green_at(p) for p in L["dots"]]
     st["edge"], st["avatar"] = f.fire(L["fire_edge"]), f.fire(L["fire_avatar"])
     st["label"], st["ring"] = f.orange_share(L["fever_label"]), f.red_share(L["fever_ring"])
@@ -449,33 +499,72 @@ def pedido(game, cfg, state):
     log(f"{len(left)} " + tr("entrega(s) ainda pendente(s) (faltam itens), verifico de novo depois", "delivery(ies) still pending (missing items), will check again later"))
     return time.time() + cfg["pedido_every_s"]
 
+def _upgrade_target(f, silver):
+    """First affordable, unlocked upgrade on screen: (x, cost, label) or None.
+    Prices are found where the OCR sees them on the button row (the list scrolls, so cards
+    aren't always at the same spots); the fixed card positions are a fallback."""
+    y0, y1 = L["melhoria_btn_y"]
+    def check(label, x):
+        if any(w in norm(label) for w in W("locked")): return None          # "Unlocks at Lv. 43"
+        cost = parse_money(fix_digits(label))
+        return (x, cost, label) if cost and 1000 <= cost <= silver else None
+    x0 = 0.02; strip = f.crop([x0, y0, 0.99, y1])
+    for ln in _recognize(strip).lines:
+        rects = [w.bounding_rect for w in ln.words]
+        if not rects: continue
+        cx = (min(r.x for r in rects) + max(r.x + r.width for r in rects)) / 2 / 3   # OCR image is 3x
+        x = x0 + cx / f.w
+        if 0.04 < x < 0.93:                          # skip the half-hidden card at the right edge
+            t = check(ln.text, x)
+            if t: return t
+    for x in L["melhoria_cards_x"]:
+        t = check(ocr(f.crop([x - 0.075, y0, x + 0.075, y1])), x)
+        if t: return t
+    return None
+
+def _settle_titles(game, tries=6):
+    """Wait until the upgrade list stops gliding (two readings of the names agree)."""
+    prev = None
+    for _ in range(tries):
+        sleep(0.7)
+        t = norm(ocr(game.frame().crop(L["melhoria_titles"])))
+        if t and t == prev: return t
+        prev = t
+    return prev
+
 def melhoria(game):
-    """Buy every upgrade whose price is shown and affordable."""
+    """Buy every affordable, unlocked upgrade. Sweeps the list left to right (it scrolls), and
+    sweeps again from the start while purchases keep happening: buying re-sorts the list and
+    level-ups unlock new upgrades, so one pass can miss some."""
     game.click(L["melhoria_btn"]); sleep(2)
     if not has_text(game.frame(), L["melhoria_title"], *W("upgrade")):
         log(tr("A Melhoria não abriu", "Upgrade didn't open")); go_home(game); return
-    bought = 0; empty = 0
-    for _ in range(80):                               # repeat passes until nothing is bought
+    y0, y1 = L["melhoria_btn_y"]
+    bought = 0; sweep_bought = 0; sweeps = 1; empty = 0; pages = 0
+    last_titles = _settle_titles(game)
+    for _ in range(300):
         f = game.frame()
-        silver = parse_money(ocr(f.crop(L["silver_text"]))) or 0
-        y0, y1 = L["melhoria_btn_y"]
-        target = None
-        for x in L["melhoria_cards_x"]:
-            label = ocr(f.crop([x - 0.075, y0, x + 0.075, y1]))
-            if any(w in norm(label) for w in W("locked")): continue     # locked until a level
-            cost = parse_money(label)
-            if cost and cost >= 1000 and cost <= silver:
-                target = (x, cost, label); break
-        if not target:
-            # after a purchase the cards slide around; look again before giving up
-            empty += 1
-            if empty >= 3: break
+        silver = read_money(f.crop(L["silver_text"]))[0] or 0
+        target = _upgrade_target(f, silver)
+        if target:
+            empty = 0
+            x, cost, label = target
+            game.click([x, (y0 + y1) / 2]); bought += 1; sweep_bought += 1; bump("melhorias")
+            log(tr(f"Melhoria comprada por {label} (prata {silver:,})".replace(",", "."), f"Upgrade bought for {label} (silver {silver:,})"))
+            sleep(1.2); continue
+        empty += 1
+        if empty < 2:                                # cards may still be sliding after a purchase
             sleep(1.5); continue
         empty = 0
-        x, cost, label = target
-        game.click([x, (y0 + y1) / 2]); bought += 1; bump("melhorias")
-        log(tr(f"Melhoria comprada por {label} (prata {silver:,})".replace(",", "."), f"Upgrade bought for {label} (silver {silver:,})"))
-        sleep(1.2)
+        # nothing to buy on this page: scroll right one page
+        game.wheel(L["melhoria_scroll_at"], -12)     # 3 notches = 1 card, so 4 cards a page
+        titles = _settle_titles(game); pages += 1
+        if titles == last_titles or pages > 15:      # end of the list
+            if sweep_bought == 0 or sweeps >= 5: break
+            game.wheel(L["melhoria_scroll_at"], 90)  # back to the start for another sweep
+            last_titles = _settle_titles(game); sweeps += 1; sweep_bought = 0; pages = 0
+            continue
+        last_titles = titles
     if bought == 0: log(tr("Melhoria: nada disponível", "Upgrade: nothing available"))
     game.click(L["outside"]); sleep(1.5)
     go_home(game)
@@ -525,7 +614,7 @@ def cmd_run(cfg):
     quest_votes = 0          # same for "mission complete"
     last_mission_sell = 0.0  # last time we sold for a "sell equipment" mission
     window_error = ""
-    last_home = 0.0; away_logged = False; last_b = None
+    last_home = 0.0; away_logged = False; last_b = None; last_fever_warn = 0.0
     try:
         while True:
             try:
@@ -577,6 +666,10 @@ def cmd_run(cfg):
 
                 if F["fever"] and st["fever_full"] and now - last_fever > 15:
                     last_fever = now; press_fever(game); continue
+                if st["fever_full"] and not F["fever"] and now - last_fever_warn > 300:
+                    last_fever_warn = now      # say why nothing happens, every 5 min
+                    log(tr("Fever cheio, mas \"Apertar Fever quando encher\" está desligado",
+                           "Fever is full, but \"Press Fever when full\" is switched off"))
 
                 # sell at the set %, only on readings that match the confirmed capacity,
                 # and only after two such readings in a row (misread guard)
@@ -592,7 +685,7 @@ def cmd_run(cfg):
                 # so sell small batches often. Not while Fever is running or already full.
                 every = cfg.get("sell_every_min", 0) or 0
                 if (F["sell"] and every > 0 and valid and capacity == b and a >= 5
-                        and not st["fever_running"] and not st["fever_full"]
+                        and not st["fever_running"] and not (st["fever_full"] and F["fever"])
                         and now - LAST_SELL[0] >= every * 60):
                     log(tr("Venda programada (enche o Fever)", "Timed sale (fills Fever)"))
                     sell(game, st); continue
